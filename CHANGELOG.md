@@ -1,5 +1,21 @@
 # Change Log
 
+## [0.1.0] - 2026-12-22
+
+### Added
+
+- Lean 4 / Agda-style abbreviation tracking engine (`AbbreviationTrie`, `TrackedAbbreviation`, `AbbreviationRewriter`) with dotted underline decoration on active abbreviations.
+- Context guards (`context.skipInCode`, `context.skipInMath`, `context.onlyInMath`, `context.skipInComments`, `context.skipAfterEscape`) and per-IM `enabled` / `autoTrigger` options.
+- Global settings (`generic-input-methods.enabled`, `eagerReplacement`, `consumeCommitSpace`, `replaceOnCursorMove`) and commands (`extension.input-methods.toggle`, `commit`, `abort`).
+- Automatic stripping of VS Code auto-closed brackets/quotes (`()`, `[]`, `{}`, `<>`) when typing symbol abbreviations such as `;(->` (`\hookrightarrow`) or `;)(` (`\wr`).
+- Pure Mocha unit test suite (`npm run test:unit`).
+
+### Changed
+
+- Built-in Markdown `Unicode Math` input method now defaults to `autoTrigger: false` (with `skipInCode: true`, `skipInMath: true`, `skipAfterEscape: true`) so typing `\` in Markdown does not hijack normal editing or LaTeX math.
+- Replaced destructive `CompletionItemProvider` (`additionalTextEdits` / `commitCharacters`) with non-mutating, range-aware completion items.
+- Modernized TypeScript, ESLint, Mocha, and removed unused legacy runtime dependencies (0 `npm audit` vulnerabilities).
+
 ## [0.0.11] - 2018-12-05
 
 - Revives `defaults/greeks.json` dictionary from [CaTeX] extension.
