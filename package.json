@@ -2,7 +2,7 @@
   "name": "generic-input-method",
   "displayName": "Generic Input Method",
   "description": "A generic input method which is suitable for YaTeX-like image completion for LaTeX or Unicode Symbol input for theorem provers such as Lean or Agda.",
-  "version": "0.0.12",
+  "version": "0.1.0",
   "publisher": "mr-konn",
   "keywords": [
     "Unicode",
@@ -11,7 +11,7 @@
     "Input Method"
   ],
   "engines": {
-    "vscode": "^1.66.0"
+    "vscode": "^1.85.0"
   },
   "categories": [
     "Other"
@@ -28,14 +28,62 @@
     "commands": [
       {
         "title": "Invoke Input Method",
+        "category": "Generic Input Method",
         "command": "extension.input-methods.invoke"
+      },
+      {
+        "title": "Toggle Auto-Trigger",
+        "category": "Generic Input Method",
+        "command": "extension.input-methods.toggle"
+      },
+      {
+        "title": "Commit Active Abbreviation",
+        "category": "Generic Input Method",
+        "command": "extension.input-methods.commit"
+      },
+      {
+        "title": "Abort Active Abbreviation",
+        "category": "Generic Input Method",
+        "command": "extension.input-methods.abort"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "extension.input-methods.commit",
+        "key": "tab",
+        "when": "editorTextFocus && genericInputMethod.active && !suggestWidgetVisible"
+      },
+      {
+        "command": "extension.input-methods.abort",
+        "key": "escape",
+        "when": "editorTextFocus && genericInputMethod.active && !suggestWidgetVisible"
       }
     ],
     "configuration": [
       {
         "type": "object",
-        "title": "General Input Method Configuration",
+        "title": "Generic Input Method",
         "properties": {
+          "generic-input-methods.enabled": {
+            "type": "boolean",
+            "default": true,
+            "description": "Enable or disable automatic abbreviation replacement for Generic Input Methods."
+          },
+          "generic-input-methods.eagerReplacement": {
+            "type": "boolean",
+            "default": true,
+            "description": "Automatically replace an abbreviation as soon as it uniquely matches an entry with no longer prefix candidates (Lean 4 style)."
+          },
+          "generic-input-methods.consumeCommitSpace": {
+            "type": "boolean",
+            "default": false,
+            "description": "When pressing Space commits an exact abbreviation match, consume the Space instead of keeping it."
+          },
+          "generic-input-methods.replaceOnCursorMove": {
+            "type": "boolean",
+            "default": true,
+            "description": "Commit an exact abbreviation match when moving the cursor outside the active abbreviation range."
+          },
           "generic-input-methods.input-methods": {
             "description": "Input Method Definitions",
             "type": "array",
@@ -49,6 +97,12 @@
                 "triggers": [
                   "\\"
                 ],
+                "autoTrigger": false,
+                "context": {
+                  "skipInCode": true,
+                  "skipInMath": true,
+                  "skipAfterEscape": true
+                },
                 "dictionary": [
                   "defaults/math.json"
                 ]
@@ -62,6 +116,20 @@
                   "type": "string",
                   "description": "Input Method Name"
                 },
+                "commandName": {
+                  "type": "string",
+                  "description": "Optional command suffix registered as extension.complete.<commandName>"
+                },
+                "enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Whether this input method is enabled"
+                },
+                "autoTrigger": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Whether typing a trigger character automatically starts abbreviation tracking. Set to false to invoke only via command/QuickPick."
+                },
                 "languages": {
                   "type": "array",
                   "items": {
@@ -74,6 +142,41 @@
                   "description": "Trigger characters to invoke the Input Method",
                   "items": {
                     "type": "string"
+                  }
+                },
+                "renderMode": {
+                  "type": "string",
+                  "description": "Expander name: 'snippet', 'string', or a custom registered expander"
+                },
+                "context": {
+                  "type": "object",
+                  "description": "Context guards controlling where automatic triggering is active",
+                  "properties": {
+                    "skipInCode": {
+                      "type": "boolean",
+                      "default": true,
+                      "description": "Skip auto-triggering inside Markdown fenced code blocks and inline code spans"
+                    },
+                    "skipInMath": {
+                      "type": "boolean",
+                      "default": false,
+                      "description": "Skip auto-triggering inside math spans ($...$, $$...$$, \\(...\\), \\[...\\])"
+                    },
+                    "onlyInMath": {
+                      "type": "boolean",
+                      "default": false,
+                      "description": "Only auto-trigger inside math spans ($...$, $$...$$, \\(...\\), \\[...\\], math environments)"
+                    },
+                    "skipInComments": {
+                      "type": "boolean",
+                      "default": true,
+                      "description": "Skip auto-triggering inside LaTeX comments (% ...)"
+                    },
+                    "skipAfterEscape": {
+                      "type": "boolean",
+                      "default": true,
+                      "description": "Skip auto-triggering when the trigger character is immediately preceded by an unescaped backslash"
+                    }
                   }
                 },
                 "dictionary": {
@@ -107,12 +210,12 @@
                                 "type": "string",
                                 "description": "Preview string",
                                 "default": ""
-                              },
-                              "required": [
-                                "label",
-                                "body"
-                              ]
-                            }
+                              }
+                            },
+                            "required": [
+                              "label",
+                              "body"
+                            ]
                           }
                         ]
                       }
@@ -131,33 +234,25 @@
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
     "pretest": "npm run compile && npm run lint",
-    "lint": "eslint src --ext ts",
+    "lint": "eslint src",
+    "test:unit": "npm run compile && mocha --ui tdd \"out/test/unit/**/*.test.js\"",
     "test": "node ./out/test/runTest.js"
   },
-  "dependencies": {
-    "braces": ">=2.3.1",
-    "event-stream": ">= 3.3.4",
-    "fstream": ">=1.0.12",
-    "js-yaml": ">=3.13.1",
-    "minimist": ">=1.2.6",
-    "path": "*",
-    "querystringify": "~>2.0.0",
-    "tar": ">=4.4.18"
-  },
   "devDependencies": {
-    "@types/glob": "^7.2.0",
-    "@types/mocha": "^9.1.0",
-    "@types/node": "14.x",
-    "@types/vscode": "^1.66.0",
-    "@typescript-eslint/eslint-plugin": "^5.20.0",
-    "@typescript-eslint/parser": "^5.20.0",
-    "@vscode/test-electron": "^2.1.3",
-    "eslint": "^8.14.0",
-    "eslint-config-prettier": "^8.5.0",
-    "eslint-plugin-prettier": "^4.0.0",
-    "glob": "^7.2.0",
-    "mocha": "^9.2.2",
-    "prettier": "^2.6.2",
-    "typescript": "^4.5.5"
+    "@eslint/js": "^10.0.0",
+    "@types/mocha": "^10.0.10",
+    "@types/node": "^22.0.0",
+    "@types/vscode": "^1.85.0",
+    "@vscode/test-electron": "^4.0.0",
+    "eslint": "^10.0.0",
+    "eslint-config-prettier": "^10.0.1",
+    "mocha": "^12.0.0",
+    "prettier": "^3.5.0",
+    "typescript": "^5.7.3",
+    "typescript-eslint": "^8.50.0"
+  },
+  "overrides": {
+    "glob": ">=14.0.6",
+    "minimatch": ">=11.0.8"
   }
 }

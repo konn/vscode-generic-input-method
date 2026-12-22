@@ -1,5 +1,6 @@
 import {
   CompletionItem,
+  CompletionItemKind,
   ExtensionContext,
   SnippetString,
   CompletionItemProvider,
@@ -7,9 +8,7 @@ import {
   Position,
   CancellationToken,
   CompletionContext,
-  CompletionTriggerKind,
   Range,
-  TextEdit,
   QuickPickItem,
   TextEditor,
   window,
@@ -18,19 +17,19 @@ import {
 } from "vscode";
 import { readFileSync } from "fs";
 import { InputMethodException } from "./exception";
+import { AbbreviationTrie } from "./abbreviation_tracker";
+import { ContextGuardConfig, shouldAutoTrigger } from "./context_scope";
 import * as path from "path";
 
-const CHAR_SPACE: number = 32;
-const CHAR_TILDE: number = 126;
-const ASCII_CHARS: string[] = Array(CHAR_TILDE - CHAR_SPACE + 1)
-  .fill(0)
-  .map((_, offset) => String.fromCharCode(offset + CHAR_SPACE));
 export const Expanders: Map<string, Expander> = new Map();
 
 export default class InputMethod implements CompletionItemProvider {
   public name: string = "Dummy";
   public languages: string[] = [];
   public triggers: string[] = [];
+  public enabled: boolean = true;
+  public autoTrigger: boolean = true;
+  public contextGuard?: ContextGuardConfig;
   public renderMode: Expander = SimpleExpander;
   public commandName?: string;
 
@@ -40,8 +39,8 @@ export default class InputMethod implements CompletionItemProvider {
     triggers: [],
     dictionary: []
   };
-  private completionItems: CompletionItem[] = [];
   public dictionary: InputMethodItem[] = [];
+  public trie: AbbreviationTrie<InputMethodItem> = new AbbreviationTrie();
   private showQuickPick?: (
     im: InputMethod,
     editor: TextEditor,
@@ -49,17 +48,15 @@ export default class InputMethod implements CompletionItemProvider {
   ) => any;
 
   constructor(context: ExtensionContext, confSeed: InputMethodConf) {
-    let conf: InputMethodConf;
-
     if (confSeed.configurationName) {
       const confKey = confSeed.configurationName;
-      const confer:
-        | InputMethodConf
-        | undefined = workspace.getConfiguration().get(confKey);
+      const confer: InputMethodConf | undefined = workspace
+        .getConfiguration()
+        .get(confKey);
       if (!confer) {
         throw new InputMethodException(
           "Configuration scope error",
-          `Configuration scope "${confSeed}" not found`
+          `Configuration scope "${confKey}" not found`
         );
       } else {
         const builder = confSeed.onDidChangeConfiguration;
@@ -83,17 +80,14 @@ export default class InputMethod implements CompletionItemProvider {
             } else {
               window
                 .showErrorMessage(
-                  `Configuration ${confSeed} updated, but ill-formed`,
+                  `Configuration ${confKey} updated, but ill-formed`,
                   "Revert"
                 )
                 .then(msg => {
-                  if (msg) {
-                    switch (msg) {
-                      case "Revert":
-                        workspace
-                          .getConfiguration()
-                          .update(confKey, this.oldConf);
-                    }
+                  if (msg === "Revert") {
+                    workspace
+                      .getConfiguration()
+                      .update(confKey, this.oldConf);
                   }
                 });
             }
@@ -109,9 +103,8 @@ export default class InputMethod implements CompletionItemProvider {
         context.subscriptions.push(updater);
       }
     }
-    conf = confSeed;
 
-    this.updateConf(context, conf);
+    this.updateConf(context, confSeed);
   }
 
   public updateConf<T extends InputMethodConf>(
@@ -120,10 +113,14 @@ export default class InputMethod implements CompletionItemProvider {
   ) {
     this.oldConf = conf;
     this.name = conf.name;
-    this.languages = conf.languages;
-    this.triggers = conf.triggers;
+    this.languages = conf.languages ?? [];
+    this.triggers = conf.triggers ?? [];
+    this.enabled = conf.enabled ?? true;
+    this.autoTrigger = conf.autoTrigger ?? true;
+    this.contextGuard = conf.context;
     this.dictionary = [];
     this.showQuickPick = conf.showQuickPick;
+
     const renderModeSeed = conf.renderMode
       ? conf.renderMode
       : RenderMode.Snippet;
@@ -133,7 +130,7 @@ export default class InputMethod implements CompletionItemProvider {
       } else if (renderModeSeed === RenderMode.String) {
         this.renderMode = RawStringExpander;
       } else {
-        let exp = Expanders.get(renderModeSeed);
+        const exp = Expanders.get(renderModeSeed);
         if (exp) {
           this.renderMode = exp;
         } else {
@@ -154,7 +151,7 @@ export default class InputMethod implements CompletionItemProvider {
         fp = context.asAbsolutePath(fp);
       }
 
-      return JSON.parse(readFileSync(fp).toString());
+      return JSON.parse(readFileSync(fp, "utf8"));
     }
 
     const dictSeed = conf.dictionary;
@@ -172,70 +169,141 @@ export default class InputMethod implements CompletionItemProvider {
     }
 
     this.dictionary = dict.map(this.renderMode);
+    this.rebuildTrie();
+  }
 
-    const commiters = ASCII_CHARS.filter(
-      c => !this.dictionary.some(i => i.label.indexOf(c) !== -1)
+  public rebuildTrie(): void {
+    this.trie = new AbbreviationTrie(
+      this.dictionary.map(item => ({ label: item.label, item }))
     );
-    this.completionItems = this.dictionary.map(i => ({
-      label: i.label,
-      insertText: i.toSnippet(),
-      filterText: i.label,
-      documentation: i.description || i.toSnippet().value,
-      commitCharacters: commiters
-    }));
+  }
+
+  public matchesLanguage(languageId: string): boolean {
+    return this.languages.includes(languageId);
+  }
+
+  public canAutoTrigger(
+    document: TextDocument,
+    triggerOffset: number
+  ): boolean {
+    if (!this.enabled || !this.autoTrigger) {
+      return false;
+    }
+    if (!this.matchesLanguage(document.languageId)) {
+      return false;
+    }
+    return shouldAutoTrigger(
+      document.getText(),
+      triggerOffset,
+      document.languageId,
+      this.contextGuard
+    );
+  }
+
+  /**
+   * Finds an active trigger before `position` on the current line whose
+   * suffix forms a valid prefix in this input method's trie.
+   */
+  private findTriggerOnLine(
+    document: TextDocument,
+    position: Position
+  ): { trigger: string; triggerOffset: number; prefix: string } | undefined {
+    const linePrefix = document.lineAt(position.line).text.slice(
+      0,
+      position.character
+    );
+    const lineStartOffset = document.offsetAt(new Position(position.line, 0));
+
+    // Search backwards for the nearest trigger character
+    for (let i = linePrefix.length - 1; i >= 0; i--) {
+      for (const trigger of this.triggers) {
+        if (trigger.length === 0) {
+          continue;
+        }
+        if (linePrefix.startsWith(trigger, i)) {
+          const prefix = linePrefix.slice(i + trigger.length);
+          if (this.trie.hasPrefix(prefix)) {
+            return {
+              trigger,
+              triggerOffset: lineStartOffset + i,
+              prefix
+            };
+          }
+          // Nearest trigger didn't match a valid prefix; stop searching further left
+          return undefined;
+        }
+      }
+    }
+    return undefined;
   }
 
   public async provideCompletionItems(
     document: TextDocument,
     position: Position,
-    token: CancellationToken,
-    context: CompletionContext
-  ): Promise<CompletionItem[]> {
-    if (
-      context.triggerKind === CompletionTriggerKind.TriggerCharacter &&
-      this.triggers.some(c => c === context.triggerCharacter)
-    ) {
-      return Promise.all(
-        this.completionItems.map(async item => {
-          let start = position;
-          if (position.character > 0) {
-            start = new Position(position.line, position.character - 1);
-          }
-          let range = new Range(start, position);
-          if (document.getText(range) === context.triggerCharacter) {
-            item.additionalTextEdits = [TextEdit.delete(range)];
-          }
-          return item;
-        })
-      );
-    } else {
-      throw Promise.reject();
+    _token: CancellationToken,
+    _context: CompletionContext
+  ): Promise<CompletionItem[] | undefined> {
+    const globalEnabled = workspace
+      .getConfiguration("generic-input-methods")
+      .get<boolean>("enabled", true);
+    if (!globalEnabled || !this.enabled || !this.autoTrigger) {
+      return undefined;
     }
+
+    const match = this.findTriggerOnLine(document, position);
+    if (!match) {
+      return undefined;
+    }
+
+    if (
+      !shouldAutoTrigger(
+        document.getText(),
+        match.triggerOffset,
+        document.languageId,
+        this.contextGuard
+      )
+    ) {
+      return undefined;
+    }
+
+    const replaceRange = new Range(
+      document.positionAt(match.triggerOffset),
+      position
+    );
+
+    const candidates = this.trie.getCompletions(match.prefix);
+    return candidates.map(({ label, item }) => {
+      const snippet = item.toSnippet();
+      const ci = new CompletionItem(
+        {
+          label: `${match.trigger}${label}`,
+          description: item.description || snippet.value
+        },
+        CompletionItemKind.Text
+      );
+      ci.insertText = snippet;
+      ci.filterText = `${match.trigger}${label}`;
+      ci.range = replaceRange;
+      ci.documentation = item.description
+        ? `${item.description} (${snippet.value})`
+        : snippet.value;
+      return ci;
+    });
   }
 
-  /**
-   * quickPickItems
-   */
   public async quickPickItems(): Promise<RenderableQuickPickItem[]> {
-    return Promise.all(
-      this.dictionary.map(async i => {
-        return {
-          description: i.description,
-          label: i.label,
-          toSnippet: (e?: string) => i.toSnippet(e)
-        };
-      })
-    );
+    return this.dictionary.map(i => ({
+      description: i.description,
+      label: i.label,
+      toSnippet: (e?: string) => i.toSnippet(e)
+    }));
   }
 
   public async invokeQuickPick(editor: TextEditor, forced: boolean = false) {
     if (this.showQuickPick) {
       this.showQuickPick(this, editor, forced);
     } else {
-      if (
-        forced ||
-        this.languages.some(i => i === editor.document.languageId)
-      ) {
+      if (forced || this.languages.includes(editor.document.languageId)) {
         const picks: RenderableQuickPickItem[] = await this.quickPickItems();
         let selection: string | undefined;
         if (!editor.selection.isEmpty) {
@@ -243,13 +311,14 @@ export default class InputMethod implements CompletionItemProvider {
         }
         const item = await window.showQuickPick(picks);
         if (!item) {
-          return Promise.reject();
+          return;
         }
-        editor.insertSnippet(item.toSnippet(selection));
+        await editor.insertSnippet(item.toSnippet(selection));
       }
     }
   }
 }
+
 export class SimpleInputMethodItem implements ToSnippet {
   public label: string;
   public body: string;
@@ -260,9 +329,6 @@ export class SimpleInputMethodItem implements ToSnippet {
     this.description = i.description;
   }
 
-  /**
-   * toSnippet
-   */
   public toSnippet(_?: string): SnippetString {
     return new SnippetString(this.body);
   }
@@ -273,6 +339,7 @@ export interface InputMethodItem extends ToSnippet {
   body: string;
   description?: string;
 }
+
 export interface ToSnippet {
   toSnippet(selection?: string): SnippetString;
 }
@@ -289,6 +356,9 @@ export interface InputMethodConf {
   languages: string[];
   triggers: string[];
   dictionary: (InputMethodItemConfig | string)[] | string;
+  enabled?: boolean;
+  autoTrigger?: boolean;
+  context?: ContextGuardConfig;
   renderMode?: RenderMode | string | Expander;
   commandName?: string;
   showQuickPick?: (
@@ -313,6 +383,6 @@ export type Expander = (conf: InputMethodItemConfig) => InputMethodItem;
 export const SimpleExpander: Expander = i => new SimpleInputMethodItem(i);
 
 export const RawStringExpander: Expander = i => {
-  i.body = i.body.replace("$", "\\$").replace("}", "\\}");
-  return new SimpleInputMethodItem(i);
+  const escaped = i.body.replace(/([\\$}])/g, "\\$1");
+  return new SimpleInputMethodItem({ ...i, body: escaped });
 };

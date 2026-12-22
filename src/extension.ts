@@ -1,6 +1,4 @@
 "use strict";
-// The module 'vscode' contains the VS Code extensibility API
-// Import the module and reference it with the alias vscode in your code below
 import {
   commands,
   ExtensionContext,
@@ -16,6 +14,7 @@ import InputMethod, {
   Expander,
   Expanders
 } from "./input_method";
+import { AbbreviationRewriter } from "./abbreviation_rewriter";
 import GenericInputMethodAPI from "./api";
 
 const registered: Map<string, [InputMethod, Disposable[]]> = new Map();
@@ -33,25 +32,22 @@ function isInputMethodConf(
 const INPUT_METHOD_DEFINITIONS_KEY = "generic-input-methods.input-methods";
 const defaultInputMethodNames: Set<string> = new Set();
 
-// this method is called when your extension is activated
-// your extension is activated the very first time the command is executed
 export function activate(context: ExtensionContext): GenericInputMethodAPI {
-  let conf: WorkspaceConfiguration = workspace.getConfiguration();
-
-  let inputMethods: InputMethodConf[] = conf.get(
+  const conf: WorkspaceConfiguration = workspace.getConfiguration();
+  const inputMethods: InputMethodConf[] = conf.get(
     INPUT_METHOD_DEFINITIONS_KEY,
     []
   );
 
-  const registerInputMethod = (imConf: InputMethodConf) => {
-    const im: InputMethod = isInputMethodConf(imConf)
-      ? new InputMethod(context, imConf)
-      : imConf;
-    defaultInputMethodNames.add(im.name);
-    registered.set(im.name, [im, []]);
-    const desps: Disposable[] = (registered.get(im.name) || [undefined, []])[1];
+  const rewriter = new AbbreviationRewriter(() =>
+    Array.from(registered.values(), ([im]) => im)
+  );
+  context.subscriptions.push(rewriter);
+
+  const bindInputMethodProviders = (im: InputMethod): Disposable[] => {
+    const desps: Disposable[] = [];
     im.languages.forEach(lang => {
-      let compProvider = languages.registerCompletionItemProvider(
+      const compProvider = languages.registerCompletionItemProvider(
         lang,
         im,
         ...im.triggers
@@ -59,26 +55,43 @@ export function activate(context: ExtensionContext): GenericInputMethodAPI {
       desps.push(compProvider);
       context.subscriptions.push(compProvider);
     });
-    let cmd_name = im.commandName;
-    if (cmd_name) {
-      let pickCommand = commands.registerTextEditorCommand(
-        `extension.complete.${cmd_name}`,
+    const cmdName = im.commandName;
+    if (cmdName) {
+      const pickCommand = commands.registerTextEditorCommand(
+        `extension.complete.${cmdName}`,
         editor => im.invokeQuickPick(editor)
       );
       desps.push(pickCommand);
       context.subscriptions.push(pickCommand);
     }
+    return desps;
+  };
+
+  const registerInputMethod = (imConf: InputMethodConf) => {
+    const existing = registered.get(imConf.name);
+    if (existing) {
+      existing[1].forEach(d => d.dispose());
+      registered.delete(imConf.name);
+    }
+
+    const im: InputMethod = isInputMethodConf(imConf)
+      ? new InputMethod(context, imConf)
+      : imConf;
+    defaultInputMethodNames.add(im.name);
+    const desps = bindInputMethodProviders(im);
+    registered.set(im.name, [im, desps]);
   };
 
   inputMethods.forEach(registerInputMethod);
+
   workspace.onDidChangeConfiguration(
     evt => {
       if (evt.affectsConfiguration(INPUT_METHOD_DEFINITIONS_KEY)) {
-        let inputMethods: InputMethodConf[] = workspace
+        const updatedInputMethods: InputMethodConf[] = workspace
           .getConfiguration()
           .get(INPUT_METHOD_DEFINITIONS_KEY, []);
         defaultInputMethodNames.forEach(v => {
-          if (inputMethods.every(i => i.name !== v)) {
+          if (updatedInputMethods.every(i => i.name !== v)) {
             defaultInputMethodNames.delete(v);
             const target = registered.get(v);
             if (target) {
@@ -87,10 +100,12 @@ export function activate(context: ExtensionContext): GenericInputMethodAPI {
             }
           }
         });
-        inputMethods.forEach(imConf => {
-          let im = registered.get(imConf.name);
-          if (im) {
-            im[0].updateConf(context, imConf);
+        updatedInputMethods.forEach(imConf => {
+          const entry = registered.get(imConf.name);
+          if (entry) {
+            entry[0].updateConf(context, imConf);
+            entry[1].forEach(d => d.dispose());
+            entry[1] = bindInputMethodProviders(entry[0]);
           } else {
             registerInputMethod(imConf);
           }
@@ -117,10 +132,10 @@ export function activate(context: ExtensionContext): GenericInputMethodAPI {
     let im: InputMethod | undefined;
     if (!name) {
       const items: { label: string; im: InputMethod }[] = [];
-      registered.forEach(([i, _], label) => {
+      registered.forEach(([i], label) => {
         items.push({ label, im: i });
       });
-      let item = await window.showQuickPick(items);
+      const item = await window.showQuickPick(items);
       if (item && item.im) {
         im = item.im;
       }
@@ -138,22 +153,40 @@ export function activate(context: ExtensionContext): GenericInputMethodAPI {
     }
   };
 
-  let invoker = commands.registerTextEditorCommand(
-    "extension.input-methods.invoke",
-    (editor, _edit, ...args) => invokeInputMethod(editor, ...args)
+  context.subscriptions.push(
+    commands.registerTextEditorCommand(
+      "extension.input-methods.invoke",
+      (editor, _edit, ...args) => invokeInputMethod(editor, ...args)
+    ),
+    commands.registerCommand("extension.input-methods.toggle", async () => {
+      const cfg = workspace.getConfiguration("generic-input-methods");
+      const current = cfg.get<boolean>("enabled", true);
+      await cfg.update("enabled", !current, true);
+      window.showInformationMessage(
+        `Generic Input Method auto-trigger ${!current ? "enabled" : "disabled"}.`
+      );
+    }),
+    commands.registerTextEditorCommand(
+      "extension.input-methods.commit",
+      async editor => {
+        await rewriter.commitAll(editor);
+      }
+    ),
+    commands.registerCommand("extension.input-methods.abort", () => {
+      rewriter.abortAll();
+    })
   );
-  context.subscriptions.push(invoker);
 
   const api: GenericInputMethodAPI = {
     unregisterInputMethodByName: (name: string): Thenable<boolean> =>
-      new Promise((resolve, _) => {
+      Promise.resolve().then(() => {
         const targ = registered.get(name);
         if (targ) {
           registered.delete(name);
           targ[1].forEach(d => d.dispose());
-          resolve(true);
+          return true;
         } else {
-          resolve(false);
+          return false;
         }
       }),
     registerInputMethod,
@@ -164,5 +197,8 @@ export function activate(context: ExtensionContext): GenericInputMethodAPI {
   return api;
 }
 
-// this method is called when your extension is deactivated
-export function deactivate() {}
+export function deactivate() {
+  registered.forEach(([, desps]) => desps.forEach(d => d.dispose()));
+  registered.clear();
+  defaultInputMethodNames.clear();
+}
