@@ -236,7 +236,8 @@
     "pretest": "npm run compile && npm run lint",
     "lint": "eslint src",
     "test:unit": "npm run compile && mocha --ui tdd \"out/test/unit/**/*.test.js\"",
-    "test": "node ./out/test/runTest.js"
+    "test": "node ./out/test/runTest.js",
+    "package": "npx --yes @vscode/vsce package --no-dependencies"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.0",

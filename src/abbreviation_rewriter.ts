@@ -220,6 +220,7 @@ export class AbbreviationRewriter implements Disposable {
     }
 
     const replacements: PendingReplacement[] = [];
+    const stripRanges: Array<{ deleteStart: number; deleteEnd: number }> = [];
     const nextTracked: TrackedAbbreviation<InputMethodItem>[] = [];
     const consumedChangeIndices = new Set<number>();
 
@@ -249,6 +250,11 @@ export class AbbreviationRewriter implements Disposable {
         if (action.kind === "abort") {
           alive = false;
           break;
+        } else if (action.kind === "stripAutoClose") {
+          stripRanges.push({
+            deleteStart: action.deleteStart,
+            deleteEnd: action.deleteEnd
+          });
         } else if (action.kind === "replace") {
           alive = false;
           replacements.push({
@@ -292,6 +298,10 @@ export class AbbreviationRewriter implements Disposable {
 
     this.tracked = nextTracked;
     this.trackedDocumentUri = nextTracked.length > 0 ? docUri : undefined;
+
+    if (stripRanges.length > 0) {
+      await this.applyStripAutoClose(editor, stripRanges);
+    }
 
     if (replacements.length > 0) {
       await this.applyReplacements(editor, replacements);
@@ -369,6 +379,32 @@ export class AbbreviationRewriter implements Disposable {
     }
 
     this.updateDecorationsAndContext(editor);
+  }
+
+  private async applyStripAutoClose(
+    editor: TextEditor,
+    stripRanges: Array<{ deleteStart: number; deleteEnd: number }>
+  ): Promise<void> {
+    this.isRewriting = true;
+    try {
+      const sorted = [...stripRanges].sort(
+        (a, b) => b.deleteStart - a.deleteStart
+      );
+      await editor.edit(
+        editBuilder => {
+          for (const sr of sorted) {
+            const range = new Range(
+              editor.document.positionAt(sr.deleteStart),
+              editor.document.positionAt(sr.deleteEnd)
+            );
+            editBuilder.delete(range);
+          }
+        },
+        { undoStopBefore: false, undoStopAfter: false }
+      );
+    } finally {
+      this.isRewriting = false;
+    }
   }
 
   private async applyReplacements(

@@ -113,9 +113,24 @@ export interface TrackingOptions {
   consumeCommitSpace: boolean;
 }
 
+export const AUTO_CLOSE_PAIRS: Readonly<Record<string, string>> = {
+  "(": ")",
+  "[": "]",
+  "{": "}",
+  "<": ">",
+  "\"": "\"",
+  "'": "'"
+};
+
 export type AbbreviationAction<T> =
   | { kind: "continue" }
   | { kind: "abort" }
+  | {
+      kind: "stripAutoClose";
+      /** Range [deleteStart, deleteEnd) in the CURRENT (post-change) document to remove */
+      deleteStart: number;
+      deleteEnd: number;
+    }
   | {
       kind: "replace";
       /** Range [start, end) in the CURRENT (post-change) document to replace */
@@ -197,6 +212,41 @@ export class TrackedAbbreviation<T> {
     // If the change extends past the tracked abbreviation, abort to avoid corrupting trailing text
     if (changeEnd > oldEndOffset) {
       return { kind: "abort" };
+    }
+
+    // Handle VS Code auto-closing brackets/quotes (e.g. typing `(` inserts `()`).
+    // When the opening character extends a valid abbreviation prefix (e.g. `;(->`
+    // for `\hookrightarrow`, `;[-` for `\sqsubseteq`, `;{` for `\in`), strip the
+    // auto-inserted closing character so it never leaves garbage behind.
+    if (
+      change.rangeLength === 0 &&
+      change.text.length === 2 &&
+      AUTO_CLOSE_PAIRS[change.text[0]] === change.text[1]
+    ) {
+      const openChar = change.text[0];
+      const candidateText =
+        oldText.slice(0, relStart) + openChar + oldText.slice(relEnd);
+      if (this.trie.hasPrefix(candidateText)) {
+        this.text = candidateText;
+        if (options.eagerReplacement && this.trie.isUniqueExact(candidateText)) {
+          const item = this.trie.getExact(candidateText);
+          if (item !== undefined) {
+            return {
+              kind: "replace",
+              // Cover trigger + candidateText + the auto-inserted closing char
+              replaceStart: this.startOffset,
+              replaceEnd: this.endOffset + 1,
+              item,
+              trailingText: ""
+            };
+          }
+        }
+        return {
+          kind: "stripAutoClose",
+          deleteStart: changeStart + 1,
+          deleteEnd: changeStart + 2
+        };
+      }
     }
 
     const newText =

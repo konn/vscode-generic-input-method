@@ -20,6 +20,14 @@ suite("AbbreviationTrie & TrackedAbbreviation", () => {
     { label: "-+", item: "\\mp" },
     { label: "->", item: "\\to" },
     { label: "|->", item: "\\mapsto" },
+    { label: "(", item: "\\subset" },
+    { label: "(->", item: "\\hookrightarrow" },
+    { label: ")", item: "\\supset" },
+    { label: ")(", item: "\\wr" },
+    { label: "[", item: "\\sqsubset" },
+    { label: "[-", item: "\\sqsubseteq" },
+    { label: "[]", item: "\\Box" },
+    { label: "{", item: "\\in" },
     { label: "alpha", item: "α" },
     { label: "E/", item: "∄" }
   ]);
@@ -158,6 +166,96 @@ suite("AbbreviationTrie & TrackedAbbreviation", () => {
     );
     assert.strictEqual(a1.kind, "continue");
     assert.strictEqual(abbr.startOffset, 15);
+  });
+
+  test("strips auto-closed brackets for ;(-> (\\hookrightarrow)", () => {
+    const abbr = new TrackedAbbreviation("img", ";", 0, trie);
+
+    // User types "(" and VS Code auto-closes to "()"
+    const a1 = abbr.processChange(
+      { rangeOffset: 1, rangeLength: 0, text: "()" },
+      DEFAULT_OPTS
+    );
+    assert.strictEqual(a1.kind, "stripAutoClose");
+    if (a1.kind === "stripAutoClose") {
+      assert.strictEqual(a1.deleteStart, 2);
+      assert.strictEqual(a1.deleteEnd, 3);
+    }
+    assert.strictEqual(abbr.text, "(");
+
+    // User types "-" then ">" -> unique match "(->" -> \hookrightarrow
+    const a2 = abbr.processChange(
+      { rangeOffset: 2, rangeLength: 0, text: "-" },
+      DEFAULT_OPTS
+    );
+    assert.strictEqual(a2.kind, "continue");
+    const a3 = abbr.processChange(
+      { rangeOffset: 3, rangeLength: 0, text: ">" },
+      DEFAULT_OPTS
+    );
+    assert.strictEqual(a3.kind, "replace");
+    if (a3.kind === "replace") {
+      assert.strictEqual(a3.replaceStart, 0);
+      assert.strictEqual(a3.replaceEnd, 4);
+      assert.strictEqual(a3.item, "\\hookrightarrow");
+    }
+  });
+
+  test("handles ;)( (\\wr) when ( is auto-closed to ()", () => {
+    const abbr = new TrackedAbbreviation("img", ";", 0, trie);
+
+    // Type ")" -> exact match \supset, but ")(" exists so keep tracking
+    const a1 = abbr.processChange(
+      { rangeOffset: 1, rangeLength: 0, text: ")" },
+      DEFAULT_OPTS
+    );
+    assert.strictEqual(a1.kind, "continue");
+
+    // Type "(" -> VS Code auto-closes to "()" -> unique match ")(" -> \wr
+    // Replacement covers ";)" + "()" = [0, 4) so no trailing ")" is left
+    const a2 = abbr.processChange(
+      { rangeOffset: 2, rangeLength: 0, text: "()" },
+      DEFAULT_OPTS
+    );
+    assert.strictEqual(a2.kind, "replace");
+    if (a2.kind === "replace") {
+      assert.strictEqual(a2.replaceStart, 0);
+      assert.strictEqual(a2.replaceEnd, 4);
+      assert.strictEqual(a2.item, "\\wr");
+    }
+  });
+
+  test("handles ;[- (\\sqsubseteq) and ;{ (\\in) when brackets auto-close", () => {
+    const abbr1 = new TrackedAbbreviation("img", ";", 0, trie);
+    // Type "[" -> auto-closed to "[]" -> strip "]" so we don't prematurely get \Box
+    const s1 = abbr1.processChange(
+      { rangeOffset: 1, rangeLength: 0, text: "[]" },
+      DEFAULT_OPTS
+    );
+    assert.strictEqual(s1.kind, "stripAutoClose");
+    assert.strictEqual(abbr1.text, "[");
+    // Type "-" -> \sqsubseteq
+    const s2 = abbr1.processChange(
+      { rangeOffset: 2, rangeLength: 0, text: "-" },
+      DEFAULT_OPTS
+    );
+    assert.strictEqual(s2.kind, "replace");
+    if (s2.kind === "replace") {
+      assert.strictEqual(s2.item, "\\sqsubseteq");
+    }
+
+    // Type "{" -> auto-closed to "{}" -> unique match "{" -> \in covering "{}"
+    const abbr2 = new TrackedAbbreviation("img", ";", 0, trie);
+    const s3 = abbr2.processChange(
+      { rangeOffset: 1, rangeLength: 0, text: "{}" },
+      DEFAULT_OPTS
+    );
+    assert.strictEqual(s3.kind, "replace");
+    if (s3.kind === "replace") {
+      assert.strictEqual(s3.replaceStart, 0);
+      assert.strictEqual(s3.replaceEnd, 3);
+      assert.strictEqual(s3.item, "\\in");
+    }
   });
 
   test("built-in math.json and greeks.json dictionaries load cleanly", () => {
