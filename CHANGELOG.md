@@ -1,5 +1,11 @@
 # Change Log
 
+## [0.1.1] - 2026-12-23
+
+### Changed
+
+- Extended LaTeX context scope guards (`%` comments and math detection) to `doctex` and `latex-expl3` language IDs (used by `.sty`, `.cls`, `.dtx` files).
+
 ## [0.1.0] - 2026-12-22
 
 ### Added

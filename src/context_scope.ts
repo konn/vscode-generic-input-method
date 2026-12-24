@@ -178,7 +178,11 @@ export function isInMathScope(
   languageId: string
 ): boolean {
   const isLatex =
-    languageId === "latex" || languageId === "tex" || languageId === "plaintex";
+    languageId === "latex" ||
+    languageId === "tex" ||
+    languageId === "plaintex" ||
+    languageId === "doctex" ||
+    languageId === "latex-expl3";
   const isMarkdown = languageId === "markdown";
 
   const limit = Math.min(offset, text.length);
@@ -360,7 +364,11 @@ export function shouldAutoTrigger(
 
   const isMarkdown = languageId === "markdown";
   const isLatex =
-    languageId === "latex" || languageId === "tex" || languageId === "plaintex";
+    languageId === "latex" ||
+    languageId === "tex" ||
+    languageId === "plaintex" ||
+    languageId === "doctex" ||
+    languageId === "latex-expl3";
 
   if (isMarkdown) {
     const skipInCode = guard?.skipInCode ?? true;
