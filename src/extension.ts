@@ -12,7 +12,8 @@ import {
 import InputMethod, {
   InputMethodConf,
   Expander,
-  Expanders
+  Expanders,
+  Scopes
 } from "./input_method";
 import { AbbreviationRewriter } from "./abbreviation_rewriter";
 import GenericInputMethodAPI from "./api";
@@ -191,7 +192,9 @@ export function activate(context: ExtensionContext): GenericInputMethodAPI {
       }),
     registerInputMethod,
     invokeInputMethod,
-    registerExpander
+    registerExpander,
+    registerScopeProvider: (languageIds, provider) =>
+      Disposable.from(Scopes.register(languageIds, provider))
   };
 
   return api;

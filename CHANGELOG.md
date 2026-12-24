@@ -1,5 +1,19 @@
 # Change Log
 
+## [Unreleased]
+
+### Added
+
+- `registerScopeProvider` API: extensions can provide named scopes for a language, which input methods refer to in `context.onlyIn` / `context.notIn`.
+
+### Changed
+
+- **Breaking**: `context.skipInCode`, `skipInMath`, `onlyInMath` and `skipInComments` are replaced with `context.onlyIn` and `context.notIn`, which take scope names (default: `"notIn": ["code", "comment"]`). LaTeX scopes are now provided by CaTeX.
+
+### Fixed
+
+- Typing over an auto-closed character (e.g. the closing `$` in `$:e|$`) commits the active abbreviation instead of aborting it.
+
 ## [0.1.1] - 2026-12-23
 
 ### Changed

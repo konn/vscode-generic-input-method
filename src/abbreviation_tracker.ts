@@ -183,6 +183,16 @@ export class TrackedAbbreviation<T> {
     change: TextChange,
     options: TrackingOptions
   ): AbbreviationAction<T> {
+    // Typing over an auto-closed character right after the abbreviation (e.g. `$`
+    // in `$:e|$`) replaces it with itself, which amounts to appending it.
+    if (
+      change.rangeOffset === this.endOffset &&
+      change.rangeLength === 1 &&
+      change.text.length === 1
+    ) {
+      change = { ...change, rangeLength: 0 };
+    }
+
     const changeStart = change.rangeOffset;
     const changeEnd = change.rangeOffset + change.rangeLength;
     const delta = change.text.length - change.rangeLength;

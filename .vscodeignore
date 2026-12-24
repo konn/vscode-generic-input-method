@@ -3,6 +3,7 @@
 .agents/**
 .github/**
 AGENTS.md
+CLAUDE.md
 eslint.config.mjs
 out/test/**
 out/**/*.map

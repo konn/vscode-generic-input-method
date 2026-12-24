@@ -104,6 +104,28 @@ suite("AbbreviationTrie & TrackedAbbreviation", () => {
     }
   });
 
+  test("commits exact match when typing over an auto-closed character", () => {
+    // `$:e|$` with `$` typed over the closing `$`
+    const abbr = new TrackedAbbreviation("greek", ":", 1, trie);
+    abbr.processChange(
+      { rangeOffset: 2, rangeLength: 0, text: "e" },
+      DEFAULT_OPTS
+    );
+    assert.deepStrictEqual(
+      abbr.processChange(
+        { rangeOffset: 3, rangeLength: 1, text: "$" },
+        DEFAULT_OPTS
+      ),
+      {
+        kind: "replace",
+        replaceStart: 1,
+        replaceEnd: 3,
+        item: "\\epsilon",
+        trailingText: "$"
+      }
+    );
+  });
+
   test("respects consumeCommitSpace option", () => {
     const abbr = new TrackedAbbreviation("greek", ":", 0, trie);
     abbr.processChange(

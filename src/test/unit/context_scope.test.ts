@@ -1,11 +1,14 @@
 import * as assert from "assert";
 import {
-  isInLatexComment,
-  isInMarkdownCode,
-  isInMathScope,
   isPrecededByEscape,
+  ScopeRegistry,
   shouldAutoTrigger
 } from "../../context_scope";
+import {
+  isInMarkdownCode,
+  isInMarkdownMath,
+  markdownScopes
+} from "../../markdown_scope";
 
 suite("Context Scope Detection", () => {
   test("isPrecededByEscape detects odd vs even backslashes", () => {
@@ -13,12 +16,6 @@ suite("Context Scope Detection", () => {
     assert.strictEqual(isPrecededByEscape("\\;", 1), true);
     assert.strictEqual(isPrecededByEscape("\\\\;", 2), false);
     assert.strictEqual(isPrecededByEscape("abc;", 3), false);
-  });
-
-  test("isInLatexComment detects % comments while ignoring \\%", () => {
-    const text = "x + y % comment ;a\n100\\% ;b\n";
-    assert.strictEqual(isInLatexComment(text, text.indexOf(";a")), true);
-    assert.strictEqual(isInLatexComment(text, text.indexOf(";b")), false);
   });
 
   test("isInMarkdownCode detects inline code and fenced code blocks", () => {
@@ -38,7 +35,7 @@ suite("Context Scope Detection", () => {
     assert.strictEqual(isInMarkdownCode(md, md.indexOf("\\epsilon")), false);
   });
 
-  test("isInMathScope handles Markdown math, escaped $, and code blocks", () => {
+  test("isInMarkdownMath handles math, escaped $, and code blocks", () => {
     const md = [
       "Price is \\$100 and \\alpha",
       "Inline math $x + \\beta$ outside \\gamma",
@@ -47,70 +44,63 @@ suite("Context Scope Detection", () => {
     ].join("\n");
 
     assert.strictEqual(
-      isInMathScope(md, md.indexOf("\\alpha"), "markdown"),
+      isInMarkdownMath(md, md.indexOf("\\alpha")),
       false
     );
     assert.strictEqual(
-      isInMathScope(md, md.indexOf("\\beta"), "markdown"),
+      isInMarkdownMath(md, md.indexOf("\\beta")),
       true
     );
     assert.strictEqual(
-      isInMathScope(md, md.indexOf("\\gamma"), "markdown"),
+      isInMarkdownMath(md, md.indexOf("\\gamma")),
       false
     );
     assert.strictEqual(
-      isInMathScope(md, md.indexOf("\\delta"), "markdown"),
+      isInMarkdownMath(md, md.indexOf("\\delta")),
       true
     );
     assert.strictEqual(
-      isInMathScope(md, md.indexOf("\\epsilon"), "markdown"),
+      isInMarkdownMath(md, md.indexOf("\\epsilon")),
       false
     );
     assert.strictEqual(
-      isInMathScope(md, md.indexOf("\\zeta"), "markdown"),
+      isInMarkdownMath(md, md.indexOf("\\zeta")),
       false
     );
   });
 
-  test("isInMathScope handles LaTeX environments and comments", () => {
-    const tex = [
-      "Text ;a",
-      "% comment with $ should not toggle",
-      "Still text ;b",
-      "\\begin{align}",
-      "  x = ;c",
-      "\\end{align}",
-      "After ;d"
-    ].join("\n");
-
-    assert.strictEqual(isInMathScope(tex, tex.indexOf(";a"), "latex"), false);
-    assert.strictEqual(isInMathScope(tex, tex.indexOf(";b"), "latex"), false);
-    assert.strictEqual(isInMathScope(tex, tex.indexOf(";c"), "latex"), true);
-    assert.strictEqual(isInMathScope(tex, tex.indexOf(";d"), "latex"), false);
-  });
-
-  test("shouldAutoTrigger combines Markdown & LaTeX guards cleanly", () => {
+  test("shouldAutoTrigger combines Markdown guards cleanly", () => {
+    const registry = new ScopeRegistry();
+    registry.register(["markdown"], markdownScopes);
     const md = "Text \\a `$\\b` $\\c$ \\\\d";
-    const mdGuard = {
-      skipInCode: true,
-      skipInMath: true,
-      skipAfterEscape: true
-    };
-    assert.strictEqual(
-      shouldAutoTrigger(md, md.indexOf("\\a"), "markdown", mdGuard),
-      true
+    const triggers = (offset: number) =>
+      shouldAutoTrigger(md, offset, "markdown", registry, {
+        notIn: ["code", "math"]
+      });
+    assert.strictEqual(triggers(md.indexOf("\\a")), true);
+    assert.strictEqual(triggers(md.indexOf("\\b")), false);
+    assert.strictEqual(triggers(md.indexOf("\\c")), false);
+    assert.strictEqual(triggers(md.indexOf("\\\\d") + 1), false);
+  });
+
+  test("shouldAutoTrigger matches scopes of registered providers by name", () => {
+    const registry = new ScopeRegistry();
+    const disposable = registry.register(["a", "b"], (text, offset) =>
+      text.slice(0, offset).split(" ").filter(Boolean)
     );
-    assert.strictEqual(
-      shouldAutoTrigger(md, md.indexOf("\\b"), "markdown", mdGuard),
-      false
-    );
-    assert.strictEqual(
-      shouldAutoTrigger(md, md.indexOf("\\c"), "markdown", mdGuard),
-      false
-    );
-    assert.strictEqual(
-      shouldAutoTrigger(md, md.indexOf("\\\\d") + 1, "markdown", mdGuard),
-      false
-    );
+    const at = (scopes: string, guard?: object, lang = "a") =>
+      shouldAutoTrigger(scopes, scopes.length, lang, registry, guard);
+
+    assert.strictEqual(at("x y", { onlyIn: ["y", "z"] }), true);
+    assert.strictEqual(at("x", { onlyIn: ["y", "z"] }), false);
+    assert.strictEqual(at("x y", { onlyIn: ["y"], notIn: ["x"] }), false);
+    assert.strictEqual(at("y", { onlyIn: ["y"] }, "b"), true);
+    assert.strictEqual(at("y", { onlyIn: ["y"] }, "c"), false);
+    assert.strictEqual(at("x"), true);
+    assert.strictEqual(at("comment"), false);
+    assert.strictEqual(at("comment", { notIn: [] }), true);
+
+    disposable.dispose();
+    assert.strictEqual(at("y", { onlyIn: ["y"] }), false);
   });
 });

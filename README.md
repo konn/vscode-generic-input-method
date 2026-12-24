@@ -90,6 +90,17 @@ function async activate(context: ExtensionContext) {
 }
 ```
 
+### Restricting an Input Method to certain scopes
+
+`context.onlyIn` and `context.notIn` of an input method restrict where typing a trigger starts it, in terms of named scopes.
+Markdown has the scopes `code` and `math`. For other languages, register a function returning the names of the scopes around an offset:
+
+```typescript
+api.registerScopeProvider(["redtt"], (text: string, offset: number) =>
+  isInComment(text, offset) ? ["comment"] : []
+);
+```
+
 See [CaTeX][catex-repo] and [`redtt-diagnostics`][redtt-diag] for an example usage.
 
 [catex-repo]: https://github.com/konn/catex
@@ -103,5 +114,4 @@ You can use `api.invokeInputMethod(editor?, nameOrIM?)` to invoke an input metho
 
 - Cool screenshot GIFs
 - Underlining converted input
-- Contextual completion based on scopes
 - Split LaTeX-related input methods as an external extension?

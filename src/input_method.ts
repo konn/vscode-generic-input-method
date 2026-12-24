@@ -18,10 +18,18 @@ import {
 import { readFileSync } from "fs";
 import { InputMethodException } from "./exception";
 import { AbbreviationTrie } from "./abbreviation_tracker";
-import { ContextGuardConfig, shouldAutoTrigger } from "./context_scope";
+import {
+  ContextGuardConfig,
+  ScopeRegistry,
+  shouldAutoTrigger
+} from "./context_scope";
+import { markdownScopes } from "./markdown_scope";
 import * as path from "path";
 
 export const Expanders: Map<string, Expander> = new Map();
+
+export const Scopes = new ScopeRegistry();
+Scopes.register(["markdown"], markdownScopes);
 
 export default class InputMethod implements CompletionItemProvider {
   public name: string = "Dummy";
@@ -196,6 +204,7 @@ export default class InputMethod implements CompletionItemProvider {
       document.getText(),
       triggerOffset,
       document.languageId,
+      Scopes,
       this.contextGuard
     );
   }
@@ -260,6 +269,7 @@ export default class InputMethod implements CompletionItemProvider {
         document.getText(),
         match.triggerOffset,
         document.languageId,
+        Scopes,
         this.contextGuard
       )
     ) {

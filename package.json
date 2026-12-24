@@ -99,8 +99,10 @@
                 ],
                 "autoTrigger": false,
                 "context": {
-                  "skipInCode": true,
-                  "skipInMath": true,
+                  "notIn": [
+                    "code",
+                    "math"
+                  ],
                   "skipAfterEscape": true
                 },
                 "dictionary": [
@@ -152,25 +154,23 @@
                   "type": "object",
                   "description": "Context guards controlling where automatic triggering is active",
                   "properties": {
-                    "skipInCode": {
-                      "type": "boolean",
-                      "default": true,
-                      "description": "Skip auto-triggering inside Markdown fenced code blocks and inline code spans"
+                    "onlyIn": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Only auto-trigger inside at least one of these scopes. Markdown provides 'code' and 'math'; extensions can provide scopes for other languages."
                     },
-                    "skipInMath": {
-                      "type": "boolean",
-                      "default": false,
-                      "description": "Skip auto-triggering inside math spans ($...$, $$...$$, \\(...\\), \\[...\\])"
-                    },
-                    "onlyInMath": {
-                      "type": "boolean",
-                      "default": false,
-                      "description": "Only auto-trigger inside math spans ($...$, $$...$$, \\(...\\), \\[...\\], math environments)"
-                    },
-                    "skipInComments": {
-                      "type": "boolean",
-                      "default": true,
-                      "description": "Skip auto-triggering inside LaTeX comments (% ...)"
+                    "notIn": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "default": [
+                        "code",
+                        "comment"
+                      ],
+                      "description": "Never auto-trigger inside any of these scopes"
                     },
                     "skipAfterEscape": {
                       "type": "boolean",
